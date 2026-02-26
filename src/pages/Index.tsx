@@ -54,6 +54,11 @@ export default function Index() {
   const [category, setCategory] = useState("All");
   const [cart, setCart] = useState<CartItem[]>([]);
   const [orders, setOrders] = useState<Order[]>(loadOrders);
+  // store a snapshot of the order that we intend to print; this ensures
+  // the receipt markup doesn't depend on the mutable cart state which
+  // might be cleared before the print dialog actually renders (especially
+  // on mobile/Android where window.print() is non‑blocking).
+  const [printOrder, setPrintOrder] = useState<Order | null>(null);
   const receiptRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { saveOrders(orders); }, [orders]);
@@ -87,6 +92,13 @@ export default function Index() {
       total: grandTotal,
     };
 
+    // keep a copy of the order so the print component can render it even
+    // after we clear the cart below. mobile browsers in particular tend
+    // to render the print view asynchronously, which meant `cart` was
+    // empty by the time the printer snapshot was captured resulting in a
+    // bill showing all zeros.
+    setPrintOrder(newOrder);
+
     // Call the Electron API instead of the browser print dialog
     if (window.electronAPI) {
       try {
@@ -112,6 +124,9 @@ export default function Index() {
 
     setOrders(prev => [...prev, newOrder]);
     setCart([]);
+    // clear the snapshot after a short delay so it doesn’t linger in state
+    // (could also use window.onafterprint if desired)
+    setTimeout(() => setPrintOrder(null), 500);
   };
 
   const navigate = (p: "pos" | "revenue") => { setPage(p); setMenuOpen(false); };
@@ -261,18 +276,25 @@ export default function Index() {
           <div>{SHOP_PHONE}</div>
           <div style={{ marginTop: 4 }}>{dateTimeStr}</div>
         </div>
-        {cart.map(c => (
+        {(printOrder ?? { items: [] }).items.map(c => (
           <div className="receipt-row" key={c.id}>
             <span>{c.name} ×{c.qty}</span>
             <span>₹{c.price * c.qty}</span>
           </div>
         ))}
         <div className="receipt-divider" />
-        <div className="receipt-row"><span>Subtotal</span><span>₹{subtotal}</span></div>
-        <div className="receipt-row"><span>GST {GST_PERCENT}%</span><span>₹{gst}</span></div>
+        <div className="receipt-row">
+          <span>Subtotal</span>
+          <span>₹{printOrder ? printOrder.subtotal : 0}</span>
+        </div>
+        <div className="receipt-row">
+          <span>GST {GST_PERCENT}%</span>
+          <span>₹{printOrder ? printOrder.gst : 0}</span>
+        </div>
         <div className="receipt-divider" />
         <div className="receipt-row" style={{ fontWeight: "bold", fontSize: 14 }}>
-          <span>TOTAL</span><span>₹{grandTotal}</span>
+          <span>TOTAL</span>
+          <span>₹{printOrder ? printOrder.total : 0}</span>
         </div>
         <div className="receipt-footer">Thank you! Visit again.</div>
       </div>
